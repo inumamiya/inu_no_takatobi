@@ -1,0 +1,332 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <title>INU JUMP - MUSIC TRANSITION EDITION</title>
+    <style>
+        body { background-color: #111; display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 100vh; margin: 0; font-family: 'Arial Black', sans-serif; color: white; user-select: none; }
+        #game-container { position: relative; width: 800px; height: 400px; background-color: #4488ff; border: 6px solid #fff; overflow: hidden; cursor: none; }
+        canvas { display: block; }
+        .ui { position: absolute; top: 20px; width: 100%; text-align: center; pointer-events: none; }
+        .hud { font-size: 24px; font-weight: bold; text-shadow: 2px 2px #000; }
+        .power-bg { width: 300px; height: 15px; background: #333; border: 2px solid #fff; margin: 10px auto; overflow: hidden; }
+        #power-bar { width: 0%; height: 100%; background: linear-gradient(to right, #0f0, #ff0, #f00); }
+        #result-screen { display: none; position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); background: rgba(0,0,0,0.9); border: 4px solid #fff; padding: 20px; text-align: center; width: 550px; z-index: 10; }
+        .big-score { font-size: 48px; color: #ff0; margin: 5px 0; }
+        #msg-main { font-size: 32px; color: #ff0; margin-top: 80px; font-weight: bold; text-shadow: 3px 3px #000; z-index: 5; }
+        #high-score-ui { position: absolute; top: 10px; right: 20px; font-size: 18px; color: #fff; }
+        .btn { display: inline-block; margin-top: 10px; padding: 10px 15px; background: #1DA1F2; color: white; border-radius: 5px; font-weight: bold; cursor: pointer; text-decoration: none; border: none; font-size: 13px; }
+        .btn-send { background: #4CAF50; margin-right: 5px; }
+        .btn-next { background: #555; }
+        #ranking-box { margin-top: 10px; font-size: 14px; border-top: 1px solid #444; padding-top: 10px; text-align: left; max-height: 100px; overflow-y: auto; }
+        .ranking-item { color: #ccc; margin: 2px 0; display: flex; justify-content: space-between; }
+        .ranking-top { color: #ff0; font-weight: bold; }
+        .instruction { margin-top: 20px; text-align: center; line-height: 1.6; color: #ccc; font-size: 14px; }
+        
+        #cut-in {
+            display: none; position: absolute; top: 50%; left: -100%; width: 200%; height: 120px;
+            background: linear-gradient(45deg, #f00 25%, #ff0 50%, #f00 75%); transform: translateY(-50%) rotate(-5deg);
+            z-index: 100; line-height: 120px; text-align: center; font-size: 70px; font-weight: 900;
+            color: #fff; text-shadow: 4px 4px #000; box-shadow: 0 0 50px #ff0; pointer-events: none;
+        }
+        @keyframes cutin-anim { 0% { left: -150%; } 20% { left: -50%; } 80% { left: -45%; } 100% { left: 100%; } }
+    </style>
+</head>
+<body>
+
+    <div id="game-container">
+        <canvas id="gameCanvas" width="800" height="400"></canvas>
+        <div id="cut-in">なんだこいつは！？</div>
+        <div id="high-score-ui">TOP: 0.00m</div>
+        <div class="ui">
+            <div id="scoreDisp" class="hud">READY?</div>
+            <div class="power-bg"><div id="power-bar"></div></div>
+            <div id="msg-main">CLICK TO START!</div>
+        </div>
+        
+        <div id="result-screen">
+            <div id="res-title" class="hud">RESULT</div>
+            <div id="final-score" class="big-score">0.00m</div>
+            <div id="motivation-res" style="color: #0ff; font-weight: bold;">MOTIVATION: x1.0</div>
+            <div id="ranking-box"><div id="ranking-list">LOADING...</div></div>
+            <button id="send-btn" class="btn btn-send">ONLINE SEND</button>
+            <button id="tweet-btn" class="btn">TWEET</button>
+            <button id="next-btn" class="btn btn-next">RETRY</button>
+        </div>
+    </div>
+
+    <div class="instruction">
+        まずは犬を撫でて元気を出させてね。<br>
+        なでなでしてタイムを伸ばせ！その後の秒数分だけ全力連打！<br>
+        リミットを超えた連打は失格！
+    </div>
+
+<script>
+const GAS_URL = "https://script.google.com/macros/s/AKfycbzHnUeUiuZ9u1Iaq2IR6Fk_-Fetek5A5nEiyCNHjWeqWqzbwk4BRMcycbUp6l4mSCUakA/exec";
+
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+const powerBar = document.getElementById('power-bar');
+const scoreDisp = document.getElementById('scoreDisp');
+const msgMain = document.getElementById('msg-main');
+const resultScreen = document.getElementById('result-screen');
+const finalScoreDisp = document.getElementById('final-score');
+const resTitle = document.getElementById('res-title');
+const highScoreDisp = document.getElementById('high-score-ui');
+const motiRes = document.getElementById('motivation-res');
+const rankingList = document.getElementById('ranking-list');
+const cutIn = document.getElementById('cut-in');
+
+const inuImg = new Image(); inuImg.src = 'yellowinu.png';
+const inuHappyImg = new Image(); inuHappyImg.src = 'yellowinu_happy.png';
+
+const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+
+function playChord(freqs, type, duration, vol=0.05) {
+    freqs.forEach(f => {
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = type;
+        osc.frequency.setValueAtTime(f, audioCtx.currentTime);
+        gain.gain.setValueAtTime(vol, audioCtx.currentTime);
+        gain.gain.linearRampToValueAtTime(0, audioCtx.currentTime + duration);
+        osc.connect(gain); gain.connect(audioCtx.destination);
+        osc.start(); osc.stop(audioCtx.currentTime + duration);
+    });
+}
+
+function playSE(freq, type, duration, vol=0.1) {
+    playChord([freq], type, duration, vol);
+}
+
+let state = 'TITLE', x = 400, y = 300, speed = 0, vY = 0, gravity = 0.5;
+let clickCount = 0, startTime = 0, jumpX = 0, readyTime = 0, finalDist = 0;
+let isFoul = false, frame = 0, camX = 0, particles = [];
+let motiVal = 0, motiDir = 5, motivationMulti = 1.0;
+let loveCount = 0, runLimit = 10, mouseX = 0, mouseY = 0, lastMouseX = 0;
+let shakeTime = 0;
+
+let clouds = [];
+for(let i=0; i<8; i++) clouds.push({x: Math.random()*1600-800, y: Math.random()*150, s: Math.random()*1+0.5});
+
+async function getOnlineRanking() {
+    rankingList.innerHTML = "LOADING...";
+    try {
+        const res = await fetch(GAS_URL);
+        const data = await res.json();
+        rankingList.innerHTML = data.map((item, i) => `<div class="ranking-item ${i===0?'ranking-top':''}"><span>#${i+1} ${item.name}</span><span>${item.score.toFixed(2)}m</span></div>`).join('');
+        if(data[0]) highScoreDisp.innerText = `TOP: ${data[0].score.toFixed(2)}m`;
+    } catch (e) { rankingList.innerHTML = "RANKING OFFLINE"; }
+}
+
+async function sendScore() {
+    if(isFoul || finalDist <= 0) return;
+    const name = prompt("名前を入力", "イヌ使い");
+    if (!name) return;
+    document.getElementById('send-btn').innerText = "SENDING...";
+    try {
+        await fetch(GAS_URL, { method: "POST", mode: "no-cors", body: JSON.stringify({ name: name, score: parseFloat(finalDist) }) });
+        setTimeout(getOnlineRanking, 1000);
+    } catch (e) {}
+    document.getElementById('send-btn').innerText = "ONLINE SEND";
+}
+
+function init() {
+    state = 'TITLE'; x = 400; y = 300; speed = 0; vY = 0; clickCount = 0; camX = x - 400;
+    particles = []; isFoul = false; finalDist = 0; motiVal = 0; motivationMulti = 1.0;
+    loveCount = 0; runLimit = 10; shakeTime = 0;
+    msgMain.style.display = "block"; msgMain.innerText = "CLICK TO START!";
+    resultScreen.style.display = "none"; scoreDisp.innerText = "READY?";
+    powerBar.style.width = "0%"; cutIn.style.display = "none";
+}
+
+function update() {
+    frame++;
+    if (state === 'LOVE') {
+        let elapsed = (Date.now() - startTime) / 1000;
+        runLimit = 10 + Math.min(5, loveCount / 50); 
+        scoreDisp.innerText = `TIME LIMIT: ${runLimit.toFixed(1)}s`;
+        
+        // なでなで中の癒やしBGM
+        if (frame % 40 === 0) {
+            const loveChords = [[523, 659, 783], [587, 739, 880], [698, 880, 1046]]; // C, D, F
+            playChord(loveChords[Math.floor(frame/40)%3], 'sine', 0.6, 0.02);
+        }
+
+        if (elapsed > 4) { 
+            state = 'MOTI'; 
+            msgMain.style.display = "block"; 
+            msgMain.innerText = "STOP THE GAUGE!"; 
+            playChord([440, 554, 659], 'sine', 0.3); 
+        }
+    } else if (state === 'MOTI') {
+        motiVal += motiDir; if (motiVal > 200 || motiVal < 0) motiDir *= -1;
+    } else if (state === 'READY') {
+        if (Date.now() - readyTime > 1000) { state = 'RUN'; startTime = Date.now(); msgMain.style.display = "none"; }
+    } else if (state === 'RUN') {
+        let elapsed = (Date.now() - startTime) / 1000;
+        let timeLeft = runLimit - elapsed;
+        speed *= 0.985; x -= speed * 0.5; camX = x - 500;
+        powerBar.style.width = (speed * 1.6) + "%";
+        scoreDisp.innerText = `TIME: ${timeLeft <= 6 ? "??" : timeLeft.toFixed(2)}s | CLICKS: ${clickCount}`;
+        
+        // 走り中の疾走BGM
+        if(frame % 15 === 0) {
+            const runChords = [[261, 329, 392], [349, 440, 523], [392, 493, 587], [349, 440, 523]];
+            playChord(runChords[Math.floor(frame/15)%4], 'square', 0.15, 0.015);
+        }
+        
+        if (timeLeft <= 0) { state = 'JUMP'; jumpX = x; vY = -(speed * 0.4 + clickCount * 0.15) * motivationMulti; playChord([523, 659, 783], 'triangle', 0.4); }
+    } else if (state === 'JUMP') {
+        x -= (speed * 0.4 + clickCount * 0.1) * motivationMulti; y += vY; vY += gravity; camX = x - 400;
+        if (y >= 300) {
+            y = 300; state = 'RESULT';
+            if(!isFoul) {
+                finalDist = ((jumpX - x) / 10).toFixed(2);
+                finalScoreDisp.innerText = finalDist + "m";
+                motiRes.innerText = `MOTIVATION: x${motivationMulti.toFixed(2)}`;
+                if(parseFloat(finalDist) >= 300) { showCutIn(); } else { playChord([523, 659, 783, 1046], 'square', 0.5, 0.1); }
+                getOnlineRanking();
+            } else { playChord([110, 116, 123], 'sawtooth', 0.5, 0.2); resTitle.innerText = "FOUL!!"; }
+            resultScreen.style.display = "block";
+        }
+    }
+    particles.forEach((p, i) => { p.x += p.vx; p.y += p.vy; p.vy += (p.type==='love'? -0.1 : 0.5); p.life -= 0.02; if(p.life <= 0) particles.splice(i, 1); });
+    if(shakeTime > 0) shakeTime--;
+}
+
+function showCutIn() {
+    cutIn.style.display = "block";
+    cutIn.style.animation = "cutin-anim 1s ease-in-out forwards";
+    shakeTime = 60;
+    playChord([110, 220, 330, 440], 'sawtooth', 1.0, 0.3);
+    setTimeout(() => playChord([880, 1108, 1318], 'square', 0.5, 0.2), 200);
+}
+
+function draw() {
+    ctx.save();
+    if(shakeTime > 0) ctx.translate((Math.random()-0.5)*15, (Math.random()-0.5)*15);
+    
+    if (state === 'LOVE') {
+        let hue = (frame * 8) % 360;
+        ctx.fillStyle = `hsl(${hue}, 80%, 50%)`;
+        ctx.fillRect(0, 0, 800, 400);
+    } else {
+        ctx.fillStyle = "#4488ff"; ctx.fillRect(0,0,800,400);
+    }
+
+    clouds.forEach(c => {
+        let cx = (c.x - camX * 0.2) % 1600; if(cx < -200) cx += 1600;
+        ctx.fillStyle = "rgba(255,255,255,0.7)";
+        ctx.beginPath(); ctx.arc(cx, c.y, 30*c.s, 0, Math.PI*2); ctx.arc(cx+40*c.s, c.y+10*c.s, 25*c.s, 0, Math.PI*2); ctx.arc(cx-30*c.s, c.y+10*c.s, 20*c.s, 0, Math.PI*2); ctx.fill();
+    });
+    
+    if (state === 'MOTI') {
+        ctx.fillStyle = "rgba(0,0,0,0.5)"; ctx.fillRect(650, 100, 40, 200);
+        ctx.fillStyle = "#fff"; ctx.fillRect(645, 198, 50, 4);
+        ctx.fillStyle = "#ff0"; ctx.fillRect(655, 100 + motiVal, 30, 10);
+    }
+
+    ctx.save();
+    ctx.translate(-camX, 0);
+    ctx.fillStyle = "#aa5500"; ctx.fillRect(-20000, 350, 21000, 50); 
+    if (state === 'JUMP' || state === 'RESULT') {
+        ctx.fillStyle = "#ff0000"; ctx.fillRect(jumpX - 10, 280, 20, 70); 
+        ctx.fillStyle = "#e0c090"; ctx.fillRect(jumpX - 10000, 350, 9990, 50);
+    }
+    
+    particles.forEach(p => {
+        ctx.fillStyle = p.type === 'love' ? `rgba(255, 100, 200, ${p.life})` : `rgba(255, 255, 255, ${p.life})`;
+        if(p.type === 'love'){ ctx.font = "bold 24px Arial"; ctx.fillText("♥", p.x, p.y); }
+        else { ctx.beginPath(); ctx.arc(p.x, p.y, 8, 0, Math.PI*2); ctx.fill(); }
+    });
+
+    let bounce = (state === 'RUN' && speed > 1) ? Math.sin(frame * 0.4) * 10 : 0;
+    
+    let patShakeX = 0, patShakeY = 0;
+    if (state === 'LOVE' && loveCount > 0) {
+        patShakeX = (Math.random() - 0.5) * 10;
+        patShakeY = (Math.random() - 0.5) * 10;
+    }
+
+    ctx.save();
+    ctx.translate(x + patShakeX, y + bounce + patShakeY);
+    if (state === 'JUMP') ctx.rotate(vY * -0.02);
+    let currentInu = (state === 'LOVE' && loveCount > 0) ? inuHappyImg : inuImg;
+    if (currentInu.complete) ctx.drawImage(currentInu, -60, -60, 120, 120);
+    else { ctx.fillStyle = "yellow"; ctx.fillRect(-40, -40, 80, 50); }
+
+    if (state === 'LOVE' && loveCount > 0) {
+        ctx.fillStyle = "#fff"; ctx.strokeStyle = "#ff0088"; ctx.lineWidth = 4;
+        ctx.font = "bold 28px 'Arial Black'";
+        let textJumpY = Math.sin(frame * 0.2) * 10 - 80;
+        ctx.textAlign = "center";
+        ctx.strokeText("LOVE CHARGE!!", 0, textJumpY);
+        ctx.fillText("LOVE CHARGE!!", 0, textJumpY);
+    }
+    ctx.restore();
+    ctx.restore();
+
+    if (state === 'LOVE') {
+        ctx.save();
+        ctx.translate(mouseX, mouseY);
+        let tilt = Math.sin(frame * 0.3) * 0.2;
+        ctx.rotate(tilt);
+        ctx.font = "60px Arial"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+        ctx.fillText("✋", 0, 0); 
+        ctx.restore();
+    } else if (state !== 'RESULT') {
+        ctx.fillStyle = "white"; ctx.beginPath();
+        ctx.moveTo(mouseX, mouseY); ctx.lineTo(mouseX + 15, mouseY + 15); ctx.lineTo(mouseX + 5, mouseY + 15);
+        ctx.fill();
+    }
+    ctx.restore();
+}
+
+function loop() { update(); draw(); requestAnimationFrame(loop); }
+
+window.addEventListener('mousemove', (e) => {
+    const rect = canvas.getBoundingClientRect();
+    mouseX = e.clientX - rect.left;
+    mouseY = e.clientY - rect.top;
+
+    if (state === 'LOVE') {
+        let dist = Math.sqrt(Math.pow(mouseX - lastMouseX, 2));
+        if (dist > 8) {
+            loveCount++;
+            if(loveCount % 3 === 0) {
+                particles.push({x: x + (Math.random()-0.5)*120, y: y + (Math.random()-0.5)*120, vx: (Math.random()-0.5)*5, vy: -3, life: 1.0, type: 'love'});
+                playSE(800 + Math.random()*400, 'sine', 0.1, 0.03); // なでなで音
+            }
+        }
+    }
+    lastMouseX = mouseX;
+});
+
+window.addEventListener('mousedown', (e) => {
+    if (e.target.tagName === 'BUTTON') return;
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+    if (state === 'TITLE') { state = 'LOVE'; startTime = Date.now(); msgMain.style.display = "none"; }
+    else if (state === 'MOTI') {
+        let diff = Math.abs(100 - motiVal); motivationMulti = 1.5 - (diff / 100); 
+        playChord([261, 329, 392], 'sine', 0.3);
+        state = 'READY'; readyTime = Date.now(); msgMain.innerText = "READY...";
+        scoreDisp.innerText = `MOTIVATION: x${motivationMulti.toFixed(2)}`;
+    } else if (state === 'RUN') {
+        speed += 3.2; clickCount++; playSE(400 + speed*5, 'sine', 0.05, 0.05);
+    } else if (state === 'JUMP') { isFoul = true; playSE(100, 'sawtooth', 0.2); }
+});
+
+document.getElementById('send-btn').onclick = (e) => { e.stopPropagation(); sendScore(); };
+document.getElementById('tweet-btn').onclick = (e) => {
+    e.stopPropagation();
+    const text = isFoul ? "失格！" : (parseFloat(finalDist) >= 300 ? `【伝説】記録: ${finalDist}m！なんだこいつは！？` : `記録: ${finalDist}m`);
+    window.open("https://twitter.com/intent/tweet?text=" + encodeURIComponent(text + "\n#inu_no_takatobi"), '_blank');
+};
+document.getElementById('next-btn').onclick = (e) => { e.stopPropagation(); init(); };
+
+getOnlineRanking();
+loop();
+</script>
+</body>
+</html>
